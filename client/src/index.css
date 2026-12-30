@@ -1,0 +1,156 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@source "../../node_modules/streamdown/dist/*.js";
+@source "../../node_modules/@streamdown/code/dist/*.js";
+@source "../../node_modules/@streamdown/mermaid/dist/*.js";
+@source "../../node_modules/@streamdown/math/dist/*.js";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --radius-sm: 0px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --radius-xl: 4px;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --font-sans: "Space Grotesk", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --radius: 2px;
+  --background: #F6F4EE;
+  --foreground: #0D0D0D;
+  --card: #FAF8F3;
+  --card-foreground: #0D0D0D;
+  --popover: #FAF8F3;
+  --popover-foreground: #0D0D0D;
+  --primary: #FF3B1F;
+  --primary-foreground: #FAF8F3;
+  --secondary: #EAE6DC;
+  --secondary-foreground: #0D0D0D;
+  --muted: #EAE6DC;
+  --muted-foreground: #666157;
+  --accent: #D9F94E;
+  --accent-foreground: #0D0D0D;
+  --destructive: #CC1F0F;
+  --destructive-foreground: #FAF8F3;
+  --border: #0D0D0D;
+  --input: #0D0D0D;
+  --ring: #FF3B1F;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  body {
+    @apply bg-background text-foreground selection:bg-[#FF3B1F] selection:text-[#FAF8F3];
+  }
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [type="button"]:not(:disabled),
+  [type="submit"]:not(:disabled),
+  a[href],
+  select:not(:disabled),
+  input[type="checkbox"]:not(:disabled) {
+    @apply cursor-pointer;
+  }
+}
+
+.font-display {
+  font-family: "Space Grotesk", sans-serif;
+  letter-spacing: -0.03em;
+}
+
+.font-editorial {
+  font-family: "Instrument Serif", Georgia, serif;
+}
+
+.font-mono-tech {
+  font-family: "JetBrains Mono", monospace;
+}
+
+/* Signature architectural shelf divider */
+.shelf-bar {
+  position: relative;
+}
+.shelf-bar::after {
+  content: "";
+  display: block;
+  width: 100%;
+  height: 3px;
+  background-color: #FF3B1F;
+}
+
+/* Crisp Swiss hard-offset hover card */
+.editorial-card {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.editorial-card:hover {
+  transform: translate(-3px, -3px);
+  box-shadow: 5px 5px 0px #0D0D0D;
+}
+
+/* Viewfinder scan-line sweep for Cabinet Vision */
+@keyframes scanSweep {
+  0% {
+    top: 4%;
+    opacity: 0.9;
+  }
+  50% {
+    top: 92%;
+    opacity: 1;
+  }
+  100% {
+    top: 4%;
+    opacity: 0.9;
+  }
+}
+.animate-scan-sweep {
+  animation: scanSweep 2.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+/* Subtle architectural grid background for empty/studio panels */
+.bg-blueprint-grid {
+  background-image:
+    linear-gradient(to right, rgba(13, 13, 13, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(13, 13, 13, 0.06) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* Hide scrollbar on horizontal shelf rail */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

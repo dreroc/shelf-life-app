@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "projectId": "wdp_8230b8ea37545ab5ddb700d7",
+  "description": "SHELF LIFE — minimalist editorial recipe collection web app with instant internet recipe search and URL import, live camera AI cabinet scanning, and custom recipe authoring.",
+  "managedGit": {
+    "baseCommit": "967423387ea9a17bdcbe2b6d60db38353a6b6b97"
+  }
+}
