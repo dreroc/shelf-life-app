@@ -40,13 +40,16 @@ jobs:
           mkdir -p artifacts
           ditto -c -k --keepParent "$APP_PATH" artifacts/shelflife-ios-simulator.zip
       - name: Signed archive and optional TestFlight upload
-        if: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 != '' && secrets.APPLE_TEAM_ID != '' }}
         env:
           APP_STORE_CONNECT_API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          if [ -z "$APP_STORE_CONNECT_API_KEY_P8" ] || [ -z "$APPLE_TEAM_ID" ]; then
+            echo "Skipping signed iOS archive; App Store Connect secrets are not set."
+            exit 0
+          fi
           mkdir -p "$RUNNER_TEMP/signing"
           printf '%s' "$APP_STORE_CONNECT_API_KEY_P8" > "$RUNNER_TEMP/signing/AuthKey.p8"
           cat > ios/ExportOptions.plist <<EOF

@@ -41,7 +41,7 @@ jobs:
             echo "No Android signing secrets; producing unsigned/debug artifacts."
           fi
       - name: Build Android artifacts
-        working_directory: android
+        working-directory: android
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -67,10 +67,14 @@ jobs:
           name: shelflife-android
           path: artifacts/*
       - name: Upload to Play internal testing
-        if: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' && secrets.ANDROID_KEYSTORE_BASE64 != '' }}
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
+          if [ -z "$PLAY_SERVICE_ACCOUNT_JSON" ] || [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "Skipping Play upload; signing or Play secrets are not set."
+            exit 0
+          fi
           sudo gem install fastlane -NV
           mkdir -p fastlane
           printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" > "$RUNNER_TEMP/play.json"
