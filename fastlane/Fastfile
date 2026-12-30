@@ -1,0 +1,33 @@
+# Optional store upload helpers. GitHub Actions calls these only when secrets exist.
+default_platform(:ios)
+
+platform :ios do
+  desc "Upload an existing IPA to TestFlight"
+  lane :beta do
+    api_key = app_store_connect_api_key(
+      key_id: ENV["APP_STORE_CONNECT_KEY_ID"],
+      issuer_id: ENV["APP_STORE_CONNECT_ISSUER_ID"],
+      key_content: ENV["APP_STORE_CONNECT_API_KEY_P8"]
+    )
+    upload_to_testflight(
+      api_key: api_key,
+      ipa: "artifacts/shelflife-release.ipa",
+      skip_waiting_for_build_processing: true
+    )
+  end
+end
+
+platform :android do
+  desc "Upload a signed AAB to Play internal testing"
+  lane :internal do
+    upload_to_play_store(
+      track: "internal",
+      aab: "artifacts/shelflife-release.aab",
+      json_key_data: ENV["PLAY_SERVICE_ACCOUNT_JSON"],
+      package_name: "online.geminor.shelflife",
+      skip_upload_metadata: true,
+      skip_upload_images: true,
+      skip_upload_screenshots: true
+    )
+  end
+end

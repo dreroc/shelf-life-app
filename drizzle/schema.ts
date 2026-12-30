@@ -1,6 +1,7 @@
 import {
   boolean,
   int,
+  mediumtext,
   mysqlEnum,
   mysqlTable,
   text,
@@ -54,7 +55,7 @@ export const recipes = mysqlTable("recipes", {
   title: varchar("title", { length: 240 }).notNull(),
   subtitle: varchar("subtitle", { length: 320 }),
   description: text("description"),
-  imageUrl: text("imageUrl"),
+  imageUrl: mediumtext("imageUrl"),
   sourceType: mysqlEnum("sourceType", [
     "manual",
     "web_search",
@@ -108,7 +109,7 @@ export type RecipeCollectionRow = typeof recipeCollections.$inferSelect;
 export const cabinetScans = mysqlTable("cabinet_scans", {
   id: int("id").autoincrement().primaryKey(),
   userId: int("userId"),
-  imageUrl: text("imageUrl").notNull(),
+  imageUrl: mediumtext("imageUrl").notNull(),
   shelfSummary: text("shelfSummary"),
   detectedIngredientsJson: text("detectedIngredientsJson").notNull(),
   suggestedRecipesJson: text("suggestedRecipesJson").notNull(),

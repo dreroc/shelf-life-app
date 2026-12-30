@@ -1,21 +1,24 @@
 import type { CreateExpressContextOptions } from "@trpc/server/adapters/express";
-import { sdk, type AuthenticatedUser } from "./sdk";
+import type { User } from "../../drizzle/schema";
+import { resolveDeviceUser } from "../device";
+
+export type AppUser = User;
 
 export type TrpcContext = {
   req: CreateExpressContextOptions["req"];
   res: CreateExpressContextOptions["res"];
-  user: AuthenticatedUser | null;
+  user: AppUser | null;
 };
 
 export async function createContext(
   opts: CreateExpressContextOptions
 ): Promise<TrpcContext> {
-  let user: AuthenticatedUser | null = null;
+  let user: AppUser | null = null;
 
   try {
-    user = await sdk.authenticateRequest(opts.req);
+    user = await resolveDeviceUser(opts.req);
   } catch (error) {
-    // Authentication is optional for public procedures.
+    console.warn("[device] Failed to resolve device user:", error);
     user = null;
   }
 

@@ -25,7 +25,25 @@ import type {
   DetectedIngredient,
 } from "../../../shared/recipeTypes";
 import { ShellHeader } from "../components/ShellHeader";
+import { captureNativePhoto, isNativeApp } from "../lib/nativeCamera";
 import { trpc } from "../lib/trpc";
+
+async function compressImageDataUrl(dataUrl: string, maxDim = 1280, quality = 0.85): Promise<string> {
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("Could not read photo"));
+    image.src = dataUrl;
+  });
+  const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(img.width * scale));
+  canvas.height = Math.max(1, Math.round(img.height * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return dataUrl;
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", quality);
+}
 
 export default function CabinetScan() {
   const utils = trpc.useUtils();
@@ -102,6 +120,23 @@ export default function CabinetScan() {
   const startCamera = async (mode: "environment" | "user" = facingMode) => {
     setCameraError(null);
     stopCamera();
+    if (isNativeApp()) {
+      try {
+        const dataUrl = await captureNativePhoto();
+        if (!dataUrl) return;
+        const compressed = await compressImageDataUrl(dataUrl);
+        setPreviewUrl(compressed);
+        scanMutation.mutate({
+          imageDataUrl: compressed,
+          dietaryNote: dietaryNote.trim() || undefined,
+        });
+      } catch {
+        setCameraError(
+          "Camera permission was blocked or no camera was detected. You can still upload a cabinet photo or test with our Sample Cabinet!"
+        );
+      }
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraError(
         "Live camera stream is unavailable in this browser. Use Upload Photo or Try Sample Cabinet below."

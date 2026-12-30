@@ -1,17 +1,16 @@
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/NotFound";
-import { lazy, Suspense, useEffect } from "react";
-import { toast } from "sonner";
+import { lazy, Suspense } from "react";
 import { Route, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
-import { loginErrorMessage } from "./const";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
 
 const CabinetScan = lazy(() => import("./pages/CabinetScan"));
 const RecipeEditor = lazy(() => import("./pages/RecipeEditor"));
 const RecipeDetail = lazy(() => import("./pages/RecipeDetail"));
+const Privacy = lazy(() => import("./pages/Privacy"));
 
 function PageFallback() {
   return (
@@ -30,6 +29,7 @@ function Router() {
         <Route path={"/new"} component={RecipeEditor} />
         <Route path={"/recipe/:id/edit"} component={RecipeEditor} />
         <Route path={"/recipe/:id"} component={RecipeDetail} />
+        <Route path={"/privacy"} component={Privacy} />
         <Route path={"/404"} component={NotFound} />
         <Route component={NotFound} />
       </Switch>
@@ -38,11 +38,6 @@ function Router() {
 }
 
 function App() {
-  useEffect(() => {
-    const message = loginErrorMessage();
-    if (message) toast.error(message);
-  }, []);
-
   return (
     <ErrorBoundary>
       <ThemeProvider defaultTheme="light">

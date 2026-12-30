@@ -48,10 +48,10 @@ describe("nullable team role persistence", () => {
     }
   });
 
-  it("retains site-admin and lastSignedIn semantics independent of teamRole", async () => {
+  it("retains lastSignedIn semantics independent of teamRole", async () => {
     const date = new Date("2026-01-01T00:00:00Z");
     await db.upsertUser({ openId: "site-owner", teamRole: "member", lastSignedIn: date });
-    expect(query.conflict.mock.calls[0][0].set).toMatchObject({ role: "admin", teamRole: "member", lastSignedIn: date });
+    expect(query.conflict.mock.calls[0][0].set).toMatchObject({ teamRole: "member", lastSignedIn: date });
   });
 
   it("createUserIfAbsent inserts without onDuplicateKeyUpdate, handles ER_DUP_ENTRY cleanly, and rethrows other errors", async () => {
@@ -60,7 +60,6 @@ describe("nullable team role persistence", () => {
     expect(query.conflict).not.toHaveBeenCalled();
     expect(query.insertDirect).toHaveBeenCalledWith(expect.objectContaining({
       openId: "site-owner",
-      role: "admin",
       teamRole: "owner",
     }));
 

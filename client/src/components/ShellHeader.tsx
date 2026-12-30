@@ -49,7 +49,7 @@ export function ShellHeader() {
   const isNew = location === "/new";
 
   return (
-    <header className="sticky top-0 z-40 border-b-[1.5px] border-[#0D0D0D] bg-[#F6F4EE]/95 backdrop-blur-sm">
+    <header className="sticky top-0 z-40 border-b-[1.5px] border-[#0D0D0D] bg-[#F6F4EE]/95 pt-[env(safe-area-inset-top)] backdrop-blur-sm">
       <div className="mx-auto flex max-w-[1400px] items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
         <ShelfLifeLogo />
 
