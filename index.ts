@@ -1,7 +1,5 @@
-import "dotenv/config";
 import "express";
-import { createApp } from "./server/_core/app";
-
-const app = createApp({ serveClient: true });
-
-export default app;
+// The server is bundled into dist/vercel-entry.js at build time so the
+// Vercel function does not depend on extensionless TypeScript imports.
+// @ts-ignore -- generated during the Vercel build
+export { default } from "./dist/vercel-entry.js";

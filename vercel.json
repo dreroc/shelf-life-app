@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "express",
-  "buildCommand": "pnpm build",
+  "buildCommand": "pnpm build && pnpm exec esbuild vercel-app.ts --bundle --platform=node --format=esm --outfile=dist/vercel-entry.js --banner:js=\"import { createRequire } from 'module'; const require = createRequire(import.meta.url);\"",
   "installCommand": "pnpm install --frozen-lockfile"
 }
