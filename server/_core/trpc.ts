@@ -14,9 +14,22 @@ const requireUser = t.middleware(async opts => {
   const { ctx, next } = opts;
 
   if (!ctx.user) {
+    if (!ctx.databaseConfigured) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message:
+          "Cloud storage is not connected yet, so shelves, recipes, and scans can't be saved. Please try again later.",
+      });
+    }
+    if (!ctx.deviceIdPresent) {
+      throw new TRPCError({
+        code: "UNAUTHORIZED",
+        message: "A device ID is required. Reload the app and try again.",
+      });
+    }
     throw new TRPCError({
-      code: "UNAUTHORIZED",
-      message: "A device ID is required. Reload the app and try again.",
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Could not load this device's data. Please try again in a moment.",
     });
   }
 

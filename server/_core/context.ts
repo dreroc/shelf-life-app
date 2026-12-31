@@ -1,6 +1,6 @@
 import type { CreateExpressContextOptions } from "@trpc/server/adapters/express";
 import type { User } from "../../drizzle/schema";
-import { resolveDeviceUser } from "../device";
+import { readDeviceId, resolveDeviceUser } from "../device";
 
 export type AppUser = User;
 
@@ -8,6 +8,10 @@ export type TrpcContext = {
   req: CreateExpressContextOptions["req"];
   res: CreateExpressContextOptions["res"];
   user: AppUser | null;
+  /** True when the request carried a valid x-device-id header. */
+  deviceIdPresent: boolean;
+  /** True when DATABASE_URL is set. */
+  databaseConfigured: boolean;
 };
 
 export async function createContext(
@@ -26,5 +30,7 @@ export async function createContext(
     req: opts.req,
     res: opts.res,
     user,
+    deviceIdPresent: readDeviceId(opts.req) !== null,
+    databaseConfigured: Boolean(process.env.DATABASE_URL),
   };
 }
