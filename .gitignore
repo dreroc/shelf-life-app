@@ -106,6 +106,16 @@ temp/
 *.sqlite
 *.sqlite3
 
+# Local uploads when object storage is not configured
+uploads/
+
+# Native build products
+android/.gradle/
+android/app/build/
+android/build/
+ios/DerivedData/
+ios/App/build/
+
 # Webdev artifacts (checkpoint zips, migrations, etc.)
 .webdev/
 

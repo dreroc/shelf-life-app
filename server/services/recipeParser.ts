@@ -5,7 +5,8 @@ import {
   RecipeIngredient,
   RecipeStep,
 } from "../../shared/recipeTypes";
-import { invokeLLM, listLLMModels } from "../_core/llm";
+import { ENV } from "../_core/env";
+import { invokeLLM } from "../_core/llm";
 
 const COMMON_UNITS = new Set([
   "cup",
@@ -58,41 +59,8 @@ const COMMON_UNITS = new Set([
   "drops",
 ]);
 
-let cachedTextModel: string | null = null;
-
 export async function resolveProjectModel(preferVision = false): Promise<string> {
-  if (!preferVision && cachedTextModel) return cachedTextModel;
-  try {
-    const { data } = await listLLMModels();
-    const ids = data.map((m) => m.id);
-    const preferredOrder = preferVision
-      ? [
-          "gemini-3-flash-preview",
-          "gemini-3.8-flash",
-          "gemini-3.1-pro-preview",
-          "gpt-6-luna",
-          "gpt-6.1-sol",
-        ]
-      : [
-          "gpt-6-luna",
-          "gemini-3-flash-preview",
-          "gemini-3.8-flash",
-          "gpt-6.1-sol",
-        ];
-    for (const candidate of preferredOrder) {
-      if (ids.includes(candidate)) {
-        if (!preferVision) cachedTextModel = candidate;
-        return candidate;
-      }
-    }
-    if (ids.length > 0) {
-      if (!preferVision) cachedTextModel = ids[0];
-      return ids[0];
-    }
-  } catch (err) {
-    console.warn("[LLM] Failed to list models, falling back to gpt-6-luna:", err);
-  }
-  return preferVision ? "gemini-3-flash-preview" : "gpt-6-luna";
+  return preferVision ? ENV.llmVisionModel : ENV.llmModel;
 }
 
 /**

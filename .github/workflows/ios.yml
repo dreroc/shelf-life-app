@@ -1,0 +1,91 @@
+name: iOS
+
+on:
+  push:
+    branches: [main, "cursor/**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    env:
+      COREPACK_HOME: /tmp/corepack
+      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://shelflife.example.invalid' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Enable pnpm
+        run: |
+          mkdir -p "$COREPACK_HOME"
+          corepack enable
+          corepack prepare pnpm@10.18.0 --activate
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:static
+      - run: pnpm exec cap sync ios
+      - name: Build unsigned simulator app
+        run: |
+          xcodebuild -resolvePackageDependencies -project ios/App/App.xcodeproj -scheme App
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath ios/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+          APP_PATH=$(find ios/DerivedData/Build/Products -name 'App.app' -type d | head -n 1)
+          mkdir -p artifacts
+          ditto -c -k --keepParent "$APP_PATH" artifacts/shelflife-ios-simulator.zip
+      - name: Signed archive and optional TestFlight upload
+        env:
+          APP_STORE_CONNECT_API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "$APP_STORE_CONNECT_API_KEY_P8" ] || [ -z "$APPLE_TEAM_ID" ]; then
+            echo "Skipping signed iOS archive; App Store Connect secrets are not set."
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/signing"
+          printf '%s' "$APP_STORE_CONNECT_API_KEY_P8" > "$RUNNER_TEMP/signing/AuthKey.p8"
+          cat > ios/ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store</string>
+            <key>teamID</key>
+            <string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath ios/App/App.xcarchive \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            archive
+          xcodebuild -exportArchive \
+            -archivePath ios/App/App.xcarchive \
+            -exportPath artifacts/ios-release \
+            -exportOptionsPlist ios/ExportOptions.plist
+          cp artifacts/ios-release/*.ipa artifacts/shelflife-release.ipa
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            xcrun altool --upload-app -f artifacts/shelflife-release.ipa -t ios \
+              --apiKey "$APP_STORE_CONNECT_KEY_ID" \
+              --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shelflife-ios
+          path: artifacts/*

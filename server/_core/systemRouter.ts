@@ -1,29 +1,19 @@
+import { publicProcedure, router } from "./trpc";
 import { z } from "zod";
-import { notifyOwner } from "./notification";
-import { adminProcedure, publicProcedure, router } from "./trpc";
+import { ENV } from "./env";
 
 export const systemRouter = router({
   health: publicProcedure
     .input(
-      z.object({
-        timestamp: z.number().min(0, "timestamp cannot be negative"),
-      })
+      z
+        .object({
+          timestamp: z.number().min(0, "timestamp cannot be negative"),
+        })
+        .optional()
     )
     .query(() => ({
       ok: true,
+      llmConfigured: Boolean(ENV.llmApiKey),
+      databaseConfigured: Boolean(ENV.databaseUrl),
     })),
-
-  notifyOwner: adminProcedure
-    .input(
-      z.object({
-        title: z.string().min(1, "title is required"),
-        content: z.string().min(1, "content is required"),
-      })
-    )
-    .mutation(async ({ input }) => {
-      const delivered = await notifyOwner(input);
-      return {
-        success: delivered,
-      } as const;
-    }),
 });

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import {
@@ -21,8 +21,6 @@ import {
   RecipeStep,
   slugifyCollectionName,
 } from "../shared/recipeTypes";
-import { ENV } from "./_core/env";
-
 // The managed database closes a connection after about 340 seconds without
 // traffic, and TCP keep-alive does not prevent it. Keep this pool when changing
 // the file: it closes idle connections first, so a request after a quiet period
@@ -47,12 +45,24 @@ function isReadStatement(query: unknown): boolean {
   return typeof sql === "string" && /^\s*(select|show)\b/i.test(sql);
 }
 
+function shouldUseDatabaseSsl(uri: string): boolean {
+  if (process.env.DATABASE_SSL === "false") return false;
+  if (process.env.DATABASE_SSL === "true") return true;
+  try {
+    const parsed = new URL(uri);
+    return parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1";
+  } catch {
+    return false;
+  }
+}
+
 function createDb(uri: string) {
   const pool = mysql.createPool({
     uri,
-    connectionLimit: 10,
-    maxIdle: 5,
+    connectionLimit: process.env.VERCEL ? 2 : 10,
+    maxIdle: process.env.VERCEL ? 1 : 5,
     idleTimeout: IDLE_TIMEOUT_MS,
+    ssl: shouldUseDatabaseSsl(uri) ? { rejectUnauthorized: true } : undefined,
   });
 
   for (const method of ["query", "execute"] as const) {
@@ -158,9 +168,6 @@ function buildUserWrite(user: InsertUser): {
   if (user.role !== undefined) {
     values.role = user.role;
     updateSet.role = user.role;
-  } else if (user.openId === ENV.ownerOpenId) {
-    values.role = "admin";
-    updateSet.role = "admin";
   }
 
   if (!values.lastSignedIn) {
@@ -262,31 +269,37 @@ function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
   }
 }
 
-function scopeWhere(userIdColumn: typeof collections.userId | typeof recipes.userId | typeof cabinetScans.userId, userId?: number | null) {
-  if (userId) {
-    return or(isNull(userIdColumn), eq(userIdColumn, userId));
-  }
-  return isNull(userIdColumn);
+function scopeWhere(
+  userIdColumn: typeof collections.userId | typeof recipes.userId | typeof cabinetScans.userId,
+  userId: number
+) {
+  return eq(userIdColumn, userId);
 }
 
-let seedPromise: Promise<void> | null = null;
-const SEED_KEY = "shelflife_seed_version";
 const SEED_VERSION = "v1";
+const seedPromises = new Map<number, Promise<void>>();
+
+function seedKeyForUser(userId: number): string {
+  return `shelflife_seed_user_${userId}`;
+}
 
 /**
- * Idempotently seed starter shelves and 3 editorial recipes on first run only.
- * Records completion in app_meta so user edits/deletions are never overwritten.
+ * Idempotently seed starter shelves and 3 editorial recipes for one device/user.
+ * Each visitor gets a private copy so anonymous traffic never shares rows.
  */
-export async function ensureSeedData(): Promise<void> {
-  if (seedPromise) return seedPromise;
-  seedPromise = (async () => {
+export async function ensureUserSeedData(userId: number): Promise<void> {
+  const inflight = seedPromises.get(userId);
+  if (inflight) return inflight;
+
+  const seedPromise = (async () => {
     const db = await getDb();
     if (!db) return;
 
+    const seedKey = seedKeyForUser(userId);
     const existing = await db
       .select()
       .from(appMeta)
-      .where(eq(appMeta.key, SEED_KEY))
+      .where(eq(appMeta.key, seedKey))
       .limit(1);
     if (existing.length > 0 && existing[0].value === SEED_VERSION) {
       return;
@@ -327,7 +340,7 @@ export async function ensureSeedData(): Promise<void> {
     const shelfIds: Record<string, number> = {};
     for (const shelf of shelfDefs) {
       const res = await db.insert(collections).values({
-        userId: null,
+        userId,
         ...shelf,
       });
       shelfIds[shelf.slug] = getInsertId(res);
@@ -497,7 +510,7 @@ export async function ensureSeedData(): Promise<void> {
 
     for (const item of starterRecipes) {
       const res = await db.insert(recipes).values({
-        userId: null,
+        userId,
         title: item.title,
         subtitle: item.subtitle,
         description: item.description,
@@ -527,24 +540,30 @@ export async function ensureSeedData(): Promise<void> {
 
     await db
       .insert(appMeta)
-      .values({ key: SEED_KEY, value: SEED_VERSION })
+      .values({ key: seedKey, value: SEED_VERSION })
       .onDuplicateKeyUpdate({ set: { value: SEED_VERSION } });
   })().catch((err) => {
-    seedPromise = null;
+    seedPromises.delete(userId);
     throw err;
   });
 
+  seedPromises.set(userId, seedPromise);
   return seedPromise;
+}
+
+/** @deprecated Use ensureUserSeedData(userId). Kept so older call sites fail loudly if missed. */
+export async function ensureSeedData(): Promise<void> {
+  throw new Error("ensureSeedData() is no longer global; call ensureUserSeedData(userId)");
 }
 
 // ---------------------------------------------------------------------------
 // Collections Queries
 // ---------------------------------------------------------------------------
 
-export async function listCollections(userId?: number | null): Promise<CollectionDTO[]> {
+export async function listCollections(userId: number): Promise<CollectionDTO[]> {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
-  await ensureSeedData();
+  await ensureUserSeedData(userId);
 
   const rows = await db
     .select()
@@ -583,7 +602,7 @@ export async function listCollections(userId?: number | null): Promise<Collectio
 }
 
 export async function createCollection(params: {
-  userId?: number | null;
+  userId: number;
   name: string;
   description?: string;
   accentColor?: string;
@@ -593,7 +612,7 @@ export async function createCollection(params: {
 
   const slug = slugifyCollectionName(params.name);
   const res = await db.insert(collections).values({
-    userId: params.userId ?? null,
+    userId: params.userId,
     name: params.name.trim(),
     slug,
     description: params.description?.trim() || null,
@@ -622,7 +641,7 @@ export async function createCollection(params: {
 
 export async function renameCollection(params: {
   id: number;
-  userId?: number | null;
+  userId: number;
   name: string;
   description?: string;
 }): Promise<void> {
@@ -641,7 +660,7 @@ export async function renameCollection(params: {
     .where(and(eq(collections.id, params.id), scopeWhere(collections.userId, params.userId)));
 }
 
-export async function deleteCollection(id: number, userId?: number | null): Promise<void> {
+export async function deleteCollection(id: number, userId: number): Promise<void> {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
 
@@ -691,7 +710,7 @@ function mapRecipeRow(
 }
 
 export async function listRecipes(params: {
-  userId?: number | null;
+  userId: number;
   search?: string;
   collectionId?: number;
   sourceType?: RecipeSourceType;
@@ -700,7 +719,7 @@ export async function listRecipes(params: {
 }): Promise<RecipeDTO[]> {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
-  await ensureSeedData();
+  await ensureUserSeedData(params.userId);
 
   const conditions = [scopeWhere(recipes.userId, params.userId)];
   if (params.sourceType) {
@@ -770,11 +789,11 @@ export async function listRecipes(params: {
 
 export async function getRecipeById(
   id: number,
-  userId?: number | null
+  userId: number
 ): Promise<RecipeDTO | null> {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
-  await ensureSeedData();
+  await ensureUserSeedData(userId);
 
   const [row] = await db
     .select()
@@ -796,7 +815,7 @@ export async function getRecipeById(
 }
 
 export interface UpsertRecipeInput {
-  userId?: number | null;
+  userId: number;
   title: string;
   subtitle?: string | null;
   description?: string | null;
@@ -822,7 +841,7 @@ export async function createRecipe(input: UpsertRecipeInput): Promise<RecipeDTO>
   if (!db) throw new Error("Database is not available");
 
   const res = await db.insert(recipes).values({
-    userId: input.userId ?? null,
+    userId: input.userId,
     title: input.title.trim(),
     subtitle: input.subtitle?.trim() || null,
     description: input.description?.trim() || null,
@@ -893,7 +912,7 @@ export async function updateRecipe(
   return getRecipeById(id, input.userId);
 }
 
-export async function deleteRecipe(id: number, userId?: number | null): Promise<boolean> {
+export async function deleteRecipe(id: number, userId: number): Promise<boolean> {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
 
@@ -907,7 +926,7 @@ export async function deleteRecipe(id: number, userId?: number | null): Promise<
 
 export async function toggleRecipeFavorite(
   id: number,
-  userId?: number | null
+  userId: number
 ): Promise<{ isFavorite: boolean } | null> {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
@@ -923,7 +942,7 @@ export async function toggleRecipeFavorite(
 export async function setRecipeCollections(
   recipeId: number,
   collectionIds: number[],
-  userId?: number | null
+  userId: number
 ): Promise<number[]> {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
@@ -956,7 +975,7 @@ export interface CabinetScanDTO {
 }
 
 export async function saveCabinetScan(params: {
-  userId?: number | null;
+  userId: number;
   imageUrl: string;
   shelfSummary: string;
   detectedIngredients: DetectedIngredient[];
@@ -966,7 +985,7 @@ export async function saveCabinetScan(params: {
   if (!db) throw new Error("Database is not available");
 
   const res = await db.insert(cabinetScans).values({
-    userId: params.userId ?? null,
+    userId: params.userId,
     imageUrl: params.imageUrl,
     shelfSummary: params.shelfSummary,
     detectedIngredientsJson: JSON.stringify(params.detectedIngredients),
@@ -996,7 +1015,7 @@ export async function saveCabinetScan(params: {
 }
 
 export async function listCabinetScans(
-  userId?: number | null,
+  userId: number,
   limit = 10
 ): Promise<CabinetScanDTO[]> {
   const db = await getDb();

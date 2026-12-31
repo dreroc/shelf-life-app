@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SHELF LIFE</string>
+    <string name="title_activity_main">SHELF LIFE</string>
+    <string name="package_name">online.geminor.shelflife</string>
+    <string name="custom_url_scheme">online.geminor.shelflife</string>
+</resources>

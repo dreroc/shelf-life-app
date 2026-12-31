@@ -1,9 +1,0 @@
-{
-  "routes": [
-    { "path": "/", "title": "SHELF LIFE — Recipe Collections" },
-    { "path": "/scan", "title": "Cabinet Vision Scanner — SHELF LIFE" },
-    { "path": "/new", "title": "New Recipe — SHELF LIFE" },
-    { "path": "/recipe/:id", "title": "Recipe Sheet — SHELF LIFE" },
-    { "path": "/recipe/:id/edit", "title": "Edit Recipe — SHELF LIFE" }
-  ]
-}

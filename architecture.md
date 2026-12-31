@@ -48,7 +48,7 @@ Note: Works out-of-the-box for both signed-in users (scoped by `userId`) and imm
 
 ### Backend API (`server/routers.ts` — tRPC)
 - `collections`: `list`, `create`, `rename`, `delete`
-- `recipes`: `list` (with search, collection filter, source filter, favorite filter), `getById`, `create`, `update`, `delete`, `toggleFavorite`, `setCollections`, `uploadPhoto` (uploads base64 image to Manus public object storage `/manus-storage/public/...`)
+- `recipes`: `list` (with search, collection filter, source filter, favorite filter), `getById`, `create`, `update`, `delete`, `toggleFavorite`, `setCollections`, `uploadPhoto` (stores a compressed image via Blob, S3, local disk, or an inline data URL)
 - `internet`:
   - `searchRecipes`: Takes a natural-language query from the instant search bar, searches live web recipe pages (via DuckDuckGo HTML/lite search + real recipe page JSON-LD `schema.org/Recipe` extraction with LLM structured fallback), returning rich downloadable recipe previews AND instant one-click full recipe download/import!
   - `importFromUrl`: Fetches any recipe URL directly, parses JSON-LD `schema.org/Recipe` (and falls back to LLM structured extraction from cleaned page text), downloads/preserves image URL, and returns a structured recipe ready to save to a collection.

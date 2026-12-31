@@ -6,8 +6,9 @@ import {
   DetectedIngredient,
   RecipeDifficulty,
 } from "../../shared/recipeTypes";
+import { ENV } from "../_core/env";
 import { invokeLLM } from "../_core/llm";
-import { storageGetSignedUrl, storagePutPublic } from "../storage";
+import { bufferToDataUrl, storagePutPublic } from "../storage";
 import { extractJsonFromLlmText, resolveProjectModel } from "./recipeParser";
 
 export interface CabinetScanOutput {
@@ -117,8 +118,8 @@ function parseDataUrl(dataUrl: string): { mimeType: string; buffer: Buffer } {
   }
   const mimeType = m[1].toLowerCase() === "image/jpg" ? "image/jpeg" : m[1].toLowerCase();
   const buffer = Buffer.from(m[2].replace(/\s+/g, ""), "base64");
-  if (buffer.byteLength > 12 * 1024 * 1024) {
-    throw new Error("Photo is too large (max 12 MB).");
+  if (buffer.byteLength > ENV.maxImageBytes) {
+    throw new Error("Photo is too large (max 3 MB). Compress the image and try again.");
   }
   return { mimeType, buffer };
 }
@@ -201,11 +202,16 @@ export async function analyzeCabinetPhoto(params: {
   let publicDisplayUrl: string;
 
   if (params.useSampleCabinet) {
-    const samplePath = path.resolve(
-      process.cwd(),
-      "client/public/images/demo-cabinet.jpg"
-    );
-    buffer = await readFile(samplePath);
+    const { existsSync } = await import("node:fs");
+    const sampleCandidates = [
+      path.resolve(process.cwd(), "client/public/images/demo-cabinet.jpg"),
+      path.resolve(process.cwd(), "dist/public/images/demo-cabinet.jpg"),
+    ];
+    const resolvedSample = sampleCandidates.find((candidate) => existsSync(candidate));
+    if (!resolvedSample) {
+      throw new Error("Sample cabinet image is missing from this deployment.");
+    }
+    buffer = await readFile(resolvedSample);
     publicDisplayUrl = "/images/demo-cabinet.jpg";
   } else if (params.imageDataUrl) {
     const parsed = parseDataUrl(params.imageDataUrl);
@@ -216,13 +222,14 @@ export async function analyzeCabinetPhoto(params: {
     throw new Error("Provide a captured camera frame, uploaded photo, or select the sample cabinet.");
   }
 
-  // Upload to Manus public storage so the scan image is durable AND get an externally fetchable signed URL for Vision LLM
+  // Persist a display URL when storage is configured. Vision always receives an
+  // inline data URL so scans work without Manus object storage or a public CDN.
   const ext = mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "jpg";
   const uploaded = await storagePutPublic(`cabinet-scans/shelf.${ext}`, buffer, mimeType);
   if (!publicDisplayUrl) {
     publicDisplayUrl = uploaded.url;
   }
-  const signedVisionUrl = await storageGetSignedUrl(uploaded.key, 300);
+  const visionImageUrl = bufferToDataUrl(buffer, mimeType);
 
   const model = await resolveProjectModel(true);
   const dietaryClause = params.dietaryNote?.trim()
@@ -248,7 +255,7 @@ export async function analyzeCabinetPhoto(params: {
             {
               type: "image_url",
               image_url: {
-                url: signedVisionUrl,
+                url: visionImageUrl,
                 detail: "high",
               },
             },

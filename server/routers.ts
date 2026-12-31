@@ -1,15 +1,14 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { COOKIE_NAME } from "@shared/const";
 import {
   recipeDifficultySchema,
   recipeIngredientSchema,
   recipeSourceTypeSchema,
   recipeStepSchema,
 } from "../shared/recipeTypes";
-import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
-import { publicProcedure, router } from "./_core/trpc";
+import { deviceProcedure, publicProcedure, router } from "./_core/trpc";
+import { ENV } from "./_core/env";
 import * as db from "./db";
 import {
   analyzeCabinetPhoto,
@@ -46,9 +45,7 @@ export const appRouter = router({
   system: systemRouter,
   auth: router({
     me: publicProcedure.query((opts) => opts.ctx.user),
-    logout: publicProcedure.mutation(({ ctx }) => {
-      const cookieOptions = getSessionCookieOptions(ctx.req);
-      ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
+    logout: publicProcedure.mutation(() => {
       return {
         success: true,
       } as const;
@@ -56,9 +53,9 @@ export const appRouter = router({
   }),
 
   collections: router({
-    list: publicProcedure.query(({ ctx }) => db.listCollections(ctx.user?.id)),
+    list: deviceProcedure.query(({ ctx }) => db.listCollections(ctx.user.id)),
 
-    create: publicProcedure
+    create: deviceProcedure
       .input(
         z.object({
           name: z.string().min(1, "Shelf name is required").max(120),
@@ -71,14 +68,14 @@ export const appRouter = router({
       )
       .mutation(({ ctx, input }) =>
         db.createCollection({
-          userId: ctx.user?.id,
+          userId: ctx.user.id,
           name: input.name,
           description: input.description,
           accentColor: input.accentColor,
         })
       ),
 
-    rename: publicProcedure
+    rename: deviceProcedure
       .input(
         z.object({
           id: z.number().int().positive(),
@@ -89,23 +86,23 @@ export const appRouter = router({
       .mutation(async ({ ctx, input }) => {
         await db.renameCollection({
           id: input.id,
-          userId: ctx.user?.id,
+          userId: ctx.user.id,
           name: input.name,
           description: input.description,
         });
         return { ok: true } as const;
       }),
 
-    delete: publicProcedure
+    delete: deviceProcedure
       .input(z.object({ id: z.number().int().positive() }))
       .mutation(async ({ ctx, input }) => {
-        await db.deleteCollection(input.id, ctx.user?.id);
+        await db.deleteCollection(input.id, ctx.user.id);
         return { ok: true } as const;
       }),
   }),
 
   recipes: router({
-    list: publicProcedure
+    list: deviceProcedure
       .input(
         z
           .object({
@@ -119,15 +116,15 @@ export const appRouter = router({
       )
       .query(({ ctx, input }) =>
         db.listRecipes({
-          userId: ctx.user?.id,
+          userId: ctx.user.id,
           ...input,
         })
       ),
 
-    getById: publicProcedure
+    getById: deviceProcedure
       .input(z.object({ id: z.number().int().positive() }))
       .query(async ({ ctx, input }) => {
-        const recipe = await db.getRecipeById(input.id, ctx.user?.id);
+        const recipe = await db.getRecipeById(input.id, ctx.user.id);
         if (!recipe) {
           throw new TRPCError({
             code: "NOT_FOUND",
@@ -137,16 +134,16 @@ export const appRouter = router({
         return recipe;
       }),
 
-    create: publicProcedure
+    create: deviceProcedure
       .input(recipePayloadSchema)
       .mutation(({ ctx, input }) =>
         db.createRecipe({
-          userId: ctx.user?.id,
+          userId: ctx.user.id,
           ...input,
         })
       ),
 
-    update: publicProcedure
+    update: deviceProcedure
       .input(
         z.object({
           id: z.number().int().positive(),
@@ -155,7 +152,7 @@ export const appRouter = router({
       )
       .mutation(async ({ ctx, input }) => {
         const updated = await db.updateRecipe(input.id, {
-          userId: ctx.user?.id,
+          userId: ctx.user.id,
           ...input.data,
         });
         if (!updated) {
@@ -167,10 +164,10 @@ export const appRouter = router({
         return updated;
       }),
 
-    delete: publicProcedure
+    delete: deviceProcedure
       .input(z.object({ id: z.number().int().positive() }))
       .mutation(async ({ ctx, input }) => {
-        const removed = await db.deleteRecipe(input.id, ctx.user?.id);
+        const removed = await db.deleteRecipe(input.id, ctx.user.id);
         if (!removed) {
           throw new TRPCError({
             code: "NOT_FOUND",
@@ -180,10 +177,10 @@ export const appRouter = router({
         return { ok: true } as const;
       }),
 
-    toggleFavorite: publicProcedure
+    toggleFavorite: deviceProcedure
       .input(z.object({ id: z.number().int().positive() }))
       .mutation(async ({ ctx, input }) => {
-        const res = await db.toggleRecipeFavorite(input.id, ctx.user?.id);
+        const res = await db.toggleRecipeFavorite(input.id, ctx.user.id);
         if (!res) {
           throw new TRPCError({
             code: "NOT_FOUND",
@@ -193,7 +190,7 @@ export const appRouter = router({
         return res;
       }),
 
-    setCollections: publicProcedure
+    setCollections: deviceProcedure
       .input(
         z.object({
           recipeId: z.number().int().positive(),
@@ -201,10 +198,10 @@ export const appRouter = router({
         })
       )
       .mutation(({ ctx, input }) =>
-        db.setRecipeCollections(input.recipeId, input.collectionIds, ctx.user?.id)
+        db.setRecipeCollections(input.recipeId, input.collectionIds, ctx.user.id)
       ),
 
-    uploadPhoto: publicProcedure
+    uploadPhoto: deviceProcedure
       .input(
         z.object({
           imageDataUrl: z.string().min(30),
@@ -223,10 +220,10 @@ export const appRouter = router({
         const mimeType =
           m[1].toLowerCase() === "image/jpg" ? "image/jpeg" : m[1].toLowerCase();
         const buffer = Buffer.from(m[2].replace(/\s+/g, ""), "base64");
-        if (buffer.byteLength > 10 * 1024 * 1024) {
+        if (buffer.byteLength > ENV.maxImageBytes) {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: "Image exceeds 10 MB limit.",
+            message: "Image exceeds 3 MB limit. Compress the photo and try again.",
           });
         }
         const ext =
@@ -255,7 +252,7 @@ export const appRouter = router({
   }),
 
   cabinet: router({
-    scan: publicProcedure
+    scan: deviceProcedure
       .input(
         z.object({
           imageDataUrl: z.string().optional(),
@@ -266,7 +263,7 @@ export const appRouter = router({
       .mutation(async ({ ctx, input }) => {
         const result = await analyzeCabinetPhoto(input);
         const saved = await db.saveCabinetScan({
-          userId: ctx.user?.id,
+          userId: ctx.user.id,
           imageUrl: result.imageUrl,
           shelfSummary: result.shelfSummary,
           detectedIngredients: result.detectedIngredients,
@@ -275,7 +272,7 @@ export const appRouter = router({
         return saved;
       }),
 
-    resuggest: publicProcedure
+    resuggest: deviceProcedure
       .input(
         z.object({
           ingredients: z.array(z.string().min(1).max(100)).min(1).max(40),
@@ -286,8 +283,8 @@ export const appRouter = router({
         suggestRecipesFromShelfIngredients(input.ingredients, input.dietaryNote)
       ),
 
-    listScans: publicProcedure.query(({ ctx }) =>
-      db.listCabinetScans(ctx.user?.id, 8)
+    listScans: deviceProcedure.query(({ ctx }) =>
+      db.listCabinetScans(ctx.user.id, 8)
     ),
   }),
 });
