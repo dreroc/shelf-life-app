@@ -38,4 +38,22 @@ describe("independent runtime env", () => {
     expect(ENV.llmBaseUrl.startsWith("https://")).toBe(true);
     expect(ENV.maxImageBytes).toBe(3 * 1024 * 1024);
   });
+
+  it("reads DATABASE_URL first and falls back to POSTGRES_URL", async () => {
+    const { resolveDatabaseUrl } = await import("./_core/env");
+    const previousDb = process.env.DATABASE_URL;
+    const previousPg = process.env.POSTGRES_URL;
+    try {
+      process.env.DATABASE_URL = "postgresql://primary/db";
+      process.env.POSTGRES_URL = "postgresql://fallback/db";
+      expect(resolveDatabaseUrl()).toBe("postgresql://primary/db");
+      delete process.env.DATABASE_URL;
+      expect(resolveDatabaseUrl()).toBe("postgresql://fallback/db");
+    } finally {
+      if (previousDb === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previousDb;
+      if (previousPg === undefined) delete process.env.POSTGRES_URL;
+      else process.env.POSTGRES_URL = previousPg;
+    }
+  });
 });

@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/mysql2";
-import mysql from "mysql2/promise";
+import { migrate as migratePg } from "drizzle-orm/node-postgres/migrator";
+import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
+import path from "node:path";
 import {
   appMeta,
   cabinetScans,
@@ -21,97 +22,64 @@ import {
   RecipeStep,
   slugifyCollectionName,
 } from "../shared/recipeTypes";
-// The managed database closes a connection after about 340 seconds without
-// traffic, and TCP keep-alive does not prevent it. Keep this pool when changing
-// the file: it closes idle connections first, so a request after a quiet period
-// does not pick up a connection the server already dropped.
-const IDLE_TIMEOUT_MS = 240_000;
-const CONNECTION_LOST_CODES = new Set([
-  "PROTOCOL_CONNECTION_LOST",
-  "ECONNRESET",
-  "EPIPE",
-]);
+import { resolveDatabaseUrl } from "./_core/env";
+import {
+  createDatabase,
+  createPgliteDatabase,
+  isNeonDatabaseUrl,
+  type AppDatabase,
+} from "./dbClient";
 
-function isConnectionLost(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === "string" && CONNECTION_LOST_CODES.has(code);
-}
+let _db: AppDatabase | null = null;
+let migratePromise: Promise<void> | null = null;
 
-function isReadStatement(query: unknown): boolean {
-  const sql =
-    typeof query === "string"
-      ? query
-      : (query as { sql?: unknown } | null)?.sql;
-  return typeof sql === "string" && /^\s*(select|show)\b/i.test(sql);
-}
-
-function shouldUseDatabaseSsl(uri: string): boolean {
-  if (process.env.DATABASE_SSL === "false") return false;
-  if (process.env.DATABASE_SSL === "true") return true;
-  try {
-    const parsed = new URL(uri);
-    return parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1";
-  } catch {
-    return false;
+async function applyMigrations(db: AppDatabase, url: string | null) {
+  const migrationsFolder = path.resolve(process.cwd(), "drizzle");
+  if (!url) {
+    await migratePglite(db as Parameters<typeof migratePglite>[0], { migrationsFolder });
+    return;
   }
-}
-
-function createDb(uri: string) {
-  const pool = mysql.createPool({
-    uri,
-    connectionLimit: process.env.VERCEL ? 2 : 10,
-    maxIdle: process.env.VERCEL ? 1 : 5,
-    idleTimeout: IDLE_TIMEOUT_MS,
-    ssl: shouldUseDatabaseSsl(uri) ? { rejectUnauthorized: true } : undefined,
-  });
-
-  for (const method of ["query", "execute"] as const) {
-    const run = pool[method].bind(pool) as (...args: unknown[]) => Promise<unknown>;
-    const runWithRetry = async (...args: unknown[]) => {
-      try {
-        return await run(...args);
-      } catch (error) {
-        if (!isReadStatement(args[0]) || !isConnectionLost(error)) throw error;
-        return run(...args);
-      }
-    };
-    Object.assign(pool, { [method]: runWithRetry });
+  if (isNeonDatabaseUrl(url)) {
+    // Neon HTTP cannot run drizzle-kit's migrator reliably; production migrations
+    // are applied with `pnpm db:migrate` against DATABASE_URL / POSTGRES_URL.
+    return;
   }
-
-  return drizzle(pool);
+  await migratePg(db as Parameters<typeof migratePg>[0], { migrationsFolder });
 }
-
-let _db: ReturnType<typeof createDb> | null = null;
 
 export async function getDb() {
-  if (!_db && process.env.DATABASE_URL) {
-    try {
-      _db = createDb(process.env.DATABASE_URL);
-    } catch (error) {
-      console.warn("[Database] Failed to connect:", error);
-      _db = null;
+  if (_db) return _db;
+
+  const url = resolveDatabaseUrl();
+  try {
+    if (url) {
+      _db = createDatabase(url);
+    } else if (process.env.VITEST) {
+      _db = await createPgliteDatabase();
+    } else {
+      return null;
     }
+
+    if (!migratePromise) {
+      migratePromise = applyMigrations(_db, url || null).catch((error) => {
+        migratePromise = null;
+        throw error;
+      });
+    }
+    await migratePromise;
+    return _db;
+  } catch (error) {
+    console.warn("[Database] Failed to connect:", error);
+    _db = null;
+    return null;
   }
-  return _db;
-}
-
-function getAffectedRows(result: unknown): number {
-  const header = Array.isArray(result) ? result[0] : result;
-  const affectedRows = (header as { affectedRows?: unknown } | null)?.affectedRows;
-  return typeof affectedRows === "number" ? affectedRows : 0;
-}
-
-function getInsertId(result: unknown): number {
-  const header = Array.isArray(result) ? result[0] : result;
-  const id = (header as { insertId?: unknown } | null)?.insertId;
-  return typeof id === "number" ? id : Number(id ?? 0);
 }
 
 function isDuplicateEntryError(error: unknown): boolean {
   let current: unknown = error;
   for (let depth = 0; depth < 4 && current && typeof current === "object"; depth++) {
-    const candidate = current as { code?: unknown; errno?: unknown; cause?: unknown };
-    if (candidate.code === "ER_DUP_ENTRY" || candidate.errno === 1062) return true;
+    const candidate = current as { code?: unknown; cause?: unknown };
+    if (candidate.code === "23505") return true;
     current = candidate.cause;
   }
   return false;
@@ -189,9 +157,13 @@ export async function upsertUser(user: InsertUser): Promise<void> {
   }
 
   try {
-    await db.insert(users).values(values).onDuplicateKeyUpdate({
-      set: updateSet,
-    });
+    await db
+      .insert(users)
+      .values(values)
+      .onConflictDoUpdate({
+        target: users.openId,
+        set: { ...updateSet, updatedAt: new Date() },
+      });
   } catch (error) {
     console.error(`[Database] Failed to upsert user (${safeDbErrorCode(error)})`);
     throw error;
@@ -242,9 +214,9 @@ export async function updateUserTeamRole(
 ): Promise<{ updated: boolean }> {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
-  const result = await db
+  const updated = await db
     .update(users)
-    .set({ teamRole, lastSignedIn })
+    .set({ teamRole, lastSignedIn, updatedAt: new Date() })
     .where(
       and(
         eq(users.openId, openId),
@@ -252,21 +224,25 @@ export async function updateUserTeamRole(
           ? isNull(users.teamRole)
           : eq(users.teamRole, expectedRole)
       )
-    );
-  return { updated: getAffectedRows(result) === 1 };
+    )
+    .returning({ id: users.id });
+  return { updated: updated.length === 1 };
 }
 
 // ---------------------------------------------------------------------------
 // SHELF LIFE Domain Helpers & Idempotent Seeding
 // ---------------------------------------------------------------------------
 
-function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
-  if (!raw) return fallback;
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
+function asJsonArray<T>(raw: unknown, fallback: T): T {
+  if (Array.isArray(raw)) return raw as T;
+  if (typeof raw === "string" && raw) {
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return fallback;
+    }
   }
+  return fallback;
 }
 
 function scopeWhere(
@@ -339,11 +315,14 @@ export async function ensureUserSeedData(userId: number): Promise<void> {
 
     const shelfIds: Record<string, number> = {};
     for (const shelf of shelfDefs) {
-      const res = await db.insert(collections).values({
-        userId,
-        ...shelf,
-      });
-      shelfIds[shelf.slug] = getInsertId(res);
+      const [created] = await db
+        .insert(collections)
+        .values({
+          userId,
+          ...shelf,
+        })
+        .returning({ id: collections.id });
+      shelfIds[shelf.slug] = created.id;
     }
 
     const starterRecipes = [
@@ -509,27 +488,30 @@ export async function ensureUserSeedData(userId: number): Promise<void> {
     ];
 
     for (const item of starterRecipes) {
-      const res = await db.insert(recipes).values({
-        userId,
-        title: item.title,
-        subtitle: item.subtitle,
-        description: item.description,
-        imageUrl: item.imageUrl,
-        sourceType: item.sourceType,
-        sourceUrl: null,
-        sourceName: item.sourceName,
-        prepMinutes: item.prepMinutes,
-        cookMinutes: item.cookMinutes,
-        servings: item.servings,
-        difficulty: item.difficulty,
-        cuisine: item.cuisine,
-        tagsJson: JSON.stringify(item.tags),
-        ingredientsJson: JSON.stringify(item.ingredients),
-        stepsJson: JSON.stringify(item.steps),
-        notes: item.notes,
-        isFavorite: item.isFavorite,
-      });
-      const recipeId = getInsertId(res);
+      const [created] = await db
+        .insert(recipes)
+        .values({
+          userId,
+          title: item.title,
+          subtitle: item.subtitle,
+          description: item.description,
+          imageUrl: item.imageUrl,
+          sourceType: item.sourceType,
+          sourceUrl: null,
+          sourceName: item.sourceName,
+          prepMinutes: item.prepMinutes,
+          cookMinutes: item.cookMinutes,
+          servings: item.servings,
+          difficulty: item.difficulty,
+          cuisine: item.cuisine,
+          tagsJson: item.tags,
+          ingredientsJson: item.ingredients,
+          stepsJson: item.steps,
+          notes: item.notes,
+          isFavorite: item.isFavorite,
+        })
+        .returning({ id: recipes.id });
+      const recipeId = created.id;
       for (const slug of item.shelves) {
         const collectionId = shelfIds[slug];
         if (collectionId) {
@@ -541,7 +523,10 @@ export async function ensureUserSeedData(userId: number): Promise<void> {
     await db
       .insert(appMeta)
       .values({ key: seedKey, value: SEED_VERSION })
-      .onDuplicateKeyUpdate({ set: { value: SEED_VERSION } });
+      .onConflictDoUpdate({
+        target: appMeta.key,
+        set: { value: SEED_VERSION, updatedAt: new Date() },
+      });
   })().catch((err) => {
     seedPromises.delete(userId);
     throw err;
@@ -611,20 +596,17 @@ export async function createCollection(params: {
   if (!db) throw new Error("Database is not available");
 
   const slug = slugifyCollectionName(params.name);
-  const res = await db.insert(collections).values({
-    userId: params.userId,
-    name: params.name.trim(),
-    slug,
-    description: params.description?.trim() || null,
-    accentColor: params.accentColor || "#FF3B1F",
-    sortOrder: 99,
-  });
-  const id = getInsertId(res);
   const [created] = await db
-    .select()
-    .from(collections)
-    .where(eq(collections.id, id))
-    .limit(1);
+    .insert(collections)
+    .values({
+      userId: params.userId,
+      name: params.name.trim(),
+      slug,
+      description: params.description?.trim() || null,
+      accentColor: params.accentColor || "#FF3B1F",
+      sortOrder: 99,
+    })
+    .returning();
 
   return {
     id: created.id,
@@ -698,9 +680,9 @@ function mapRecipeRow(
     servings: row.servings,
     difficulty: row.difficulty,
     cuisine: row.cuisine ?? null,
-    tags: safeJsonParse<string[]>(row.tagsJson, []),
-    ingredients: safeJsonParse<RecipeIngredient[]>(row.ingredientsJson, []),
-    steps: safeJsonParse<RecipeStep[]>(row.stepsJson, []),
+    tags: asJsonArray<string[]>(row.tagsJson, []),
+    ingredients: asJsonArray<RecipeIngredient[]>(row.ingredientsJson, []),
+    steps: asJsonArray<RecipeStep[]>(row.stepsJson, []),
     notes: row.notes ?? null,
     isFavorite: row.isFavorite,
     collectionIds,
@@ -840,34 +822,37 @@ export async function createRecipe(input: UpsertRecipeInput): Promise<RecipeDTO>
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
 
-  const res = await db.insert(recipes).values({
-    userId: input.userId,
-    title: input.title.trim(),
-    subtitle: input.subtitle?.trim() || null,
-    description: input.description?.trim() || null,
-    imageUrl: input.imageUrl || null,
-    sourceType: input.sourceType ?? "manual",
-    sourceUrl: input.sourceUrl || null,
-    sourceName: input.sourceName?.trim() || null,
-    prepMinutes: Math.max(0, Math.round(input.prepMinutes)),
-    cookMinutes: Math.max(0, Math.round(input.cookMinutes)),
-    servings: Math.max(1, Math.round(input.servings)),
-    difficulty: input.difficulty,
-    cuisine: input.cuisine?.trim() || null,
-    tagsJson: JSON.stringify(input.tags),
-    ingredientsJson: JSON.stringify(input.ingredients),
-    stepsJson: JSON.stringify(input.steps),
-    notes: input.notes?.trim() || null,
-    isFavorite: input.isFavorite ?? false,
-  });
+  const [createdRow] = await db
+    .insert(recipes)
+    .values({
+      userId: input.userId,
+      title: input.title.trim(),
+      subtitle: input.subtitle?.trim() || null,
+      description: input.description?.trim() || null,
+      imageUrl: input.imageUrl || null,
+      sourceType: input.sourceType ?? "manual",
+      sourceUrl: input.sourceUrl || null,
+      sourceName: input.sourceName?.trim() || null,
+      prepMinutes: Math.max(0, Math.round(input.prepMinutes)),
+      cookMinutes: Math.max(0, Math.round(input.cookMinutes)),
+      servings: Math.max(1, Math.round(input.servings)),
+      difficulty: input.difficulty,
+      cuisine: input.cuisine?.trim() || null,
+      tagsJson: input.tags,
+      ingredientsJson: input.ingredients,
+      stepsJson: input.steps,
+      notes: input.notes?.trim() || null,
+      isFavorite: input.isFavorite ?? false,
+    })
+    .returning({ id: recipes.id });
 
-  const recipeId = getInsertId(res);
+  const recipeId = createdRow.id;
   const uniqueCollectionIds = Array.from(new Set(input.collectionIds ?? []));
   for (const collectionId of uniqueCollectionIds) {
     await db
       .insert(recipeCollections)
       .values({ recipeId, collectionId })
-      .onDuplicateKeyUpdate({ set: { collectionId } });
+      .onConflictDoNothing();
   }
 
   const created = await getRecipeById(recipeId, input.userId);
@@ -897,10 +882,11 @@ export async function updateRecipe(
       servings: Math.max(1, Math.round(input.servings)),
       difficulty: input.difficulty,
       cuisine: input.cuisine?.trim() || null,
-      tagsJson: JSON.stringify(input.tags),
-      ingredientsJson: JSON.stringify(input.ingredients),
-      stepsJson: JSON.stringify(input.steps),
+      tagsJson: input.tags,
+      ingredientsJson: input.ingredients,
+      stepsJson: input.steps,
       notes: input.notes?.trim() || null,
+      updatedAt: new Date(),
       ...(input.isFavorite !== undefined ? { isFavorite: input.isFavorite } : {}),
     })
     .where(eq(recipes.id, id));
@@ -935,7 +921,10 @@ export async function toggleRecipeFavorite(
   if (!existing) return null;
 
   const next = !existing.isFavorite;
-  await db.update(recipes).set({ isFavorite: next }).where(eq(recipes.id, id));
+  await db
+    .update(recipes)
+    .set({ isFavorite: next, updatedAt: new Date() })
+    .where(eq(recipes.id, id));
   return { isFavorite: next };
 }
 
@@ -956,7 +945,7 @@ export async function setRecipeCollections(
     await db
       .insert(recipeCollections)
       .values({ recipeId, collectionId })
-      .onDuplicateKeyUpdate({ set: { collectionId } });
+      .onConflictDoNothing();
   }
   return uniqueIds;
 }
@@ -984,29 +973,26 @@ export async function saveCabinetScan(params: {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
 
-  const res = await db.insert(cabinetScans).values({
-    userId: params.userId,
-    imageUrl: params.imageUrl,
-    shelfSummary: params.shelfSummary,
-    detectedIngredientsJson: JSON.stringify(params.detectedIngredients),
-    suggestedRecipesJson: JSON.stringify(params.suggestedRecipes),
-  });
-  const id = getInsertId(res);
   const [row] = await db
-    .select()
-    .from(cabinetScans)
-    .where(eq(cabinetScans.id, id))
-    .limit(1);
+    .insert(cabinetScans)
+    .values({
+      userId: params.userId,
+      imageUrl: params.imageUrl,
+      shelfSummary: params.shelfSummary,
+      detectedIngredientsJson: params.detectedIngredients,
+      suggestedRecipesJson: params.suggestedRecipes,
+    })
+    .returning();
 
   return {
     id: row.id,
     imageUrl: row.imageUrl,
     shelfSummary: row.shelfSummary ?? null,
-    detectedIngredients: safeJsonParse<DetectedIngredient[]>(
+    detectedIngredients: asJsonArray<DetectedIngredient[]>(
       row.detectedIngredientsJson,
       []
     ),
-    suggestedRecipes: safeJsonParse<CabinetSuggestedRecipe[]>(
+    suggestedRecipes: asJsonArray<CabinetSuggestedRecipe[]>(
       row.suggestedRecipesJson,
       []
     ),
@@ -1032,11 +1018,11 @@ export async function listCabinetScans(
     id: row.id,
     imageUrl: row.imageUrl,
     shelfSummary: row.shelfSummary ?? null,
-    detectedIngredients: safeJsonParse<DetectedIngredient[]>(
+    detectedIngredients: asJsonArray<DetectedIngredient[]>(
       row.detectedIngredientsJson,
       []
     ),
-    suggestedRecipes: safeJsonParse<CabinetSuggestedRecipe[]>(
+    suggestedRecipes: asJsonArray<CabinetSuggestedRecipe[]>(
       row.suggestedRecipesJson,
       []
     ),

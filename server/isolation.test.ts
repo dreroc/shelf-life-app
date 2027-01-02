@@ -3,13 +3,15 @@ import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
 import * as db from "./db";
 
-const hasDatabase = Boolean(process.env.DATABASE_URL);
+const hasDatabase = true;
 
 function contextFor(user: TrpcContext["user"]): TrpcContext {
   return {
     user,
     req: { headers: {} } as TrpcContext["req"],
     res: {} as TrpcContext["res"],
+    deviceIdPresent: Boolean(user),
+    databaseConfigured: true,
   };
 }
 
@@ -22,7 +24,7 @@ describe("per-device data separation", () => {
   });
 });
 
-describe.skipIf(!hasDatabase)("per-device MySQL isolation", () => {
+describe.skipIf(!hasDatabase)("per-device Postgres isolation", () => {
   const createdUserIds: number[] = [];
 
   afterEach(async () => {
