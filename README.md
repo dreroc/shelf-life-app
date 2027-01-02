@@ -2,13 +2,13 @@
 
 Independent SHELF LIFE app: web recipe import, cabinet scanning, cooking mode, plus Capacitor iOS and Android shells.
 
-The original Manus export is the first commit on `main`. This branch removes Manus hosting, storage, LLM, and OAuth so the app can run on a normal MySQL database, an OpenAI-compatible vision API, and Vercel.
+The original Manus export is the first commit on `main`. This branch removes Manus hosting, storage, LLM, and OAuth so the app can run on Postgres, an OpenAI-compatible vision API, and Vercel.
 
 ## What replaced Manus
 
 | Manus dependency | Replacement |
 | --- | --- |
-| Managed MySQL | Any MySQL-compatible `DATABASE_URL` (local MariaDB/MySQL, TiDB Cloud, Aiven, Railway) |
+| Managed MySQL | Postgres via `DATABASE_URL`, falling back to `POSTGRES_URL` (local Postgres or Neon on the Vercel Marketplace) |
 | Forge object storage | Vercel Blob, S3-compatible storage, local `/uploads`, or inline data URLs |
 | Built-in LLM / vision | OpenAI-compatible `LLM_BASE_URL` + key (`OPENAI_API_KEY` or `XAI_API_KEY`) |
 | Manus OAuth | Per-device ID in v1, with `users.openId = device:<uuid>` as the account upgrade path |
@@ -17,7 +17,7 @@ Anonymous visitors no longer share one dataset. The browser or native app create
 
 ## Local web app
 
-Requirements: Node 22, pnpm 10.18, MySQL or MariaDB.
+Requirements: Node 22, pnpm 10.18, Postgres.
 
 ```bash
 cp .env.example .env
@@ -42,7 +42,7 @@ Every variable is listed in [`.env.example`](.env.example).
 
 Required to persist data:
 
-- `DATABASE_URL`
+- `DATABASE_URL` or `POSTGRES_URL`
 
 Required for cabinet vision and LLM fallbacks:
 
@@ -58,7 +58,7 @@ Hosting / native:
 
 - `APP_ORIGIN`, `CORS_ORIGINS`
 - `VITE_API_BASE_URL` for iOS/Android builds
-- `PORT`, `HOST`, `DATABASE_SSL`
+- `PORT`, `HOST`, `DATABASE_SSL`, `POSTGRES_URL`
 
 Images are compressed on device to about 1280 px JPEG and rejected above 3 MB so requests stay under Vercel's 4.5 MB body limit.
 
@@ -66,13 +66,13 @@ Images are compressed on device to about 1280 px JPEG and rejected above 3 MB so
 
 Do not deploy until you have a database URL. This repo does not create paid resources.
 
-1. Create a MySQL-compatible database and copy its URL.
+1. Create a Neon Postgres database from the Vercel Marketplace and copy its URL.
 2. In Vercel team **G3min0r**, import `dreroc/shelf-life-app`.
-3. Set Framework to Express if it is not detected. Build command: `pnpm build`.
-4. Add environment variables from `.env.example`. At minimum: `DATABASE_URL`. Add an LLM key before enabling scan/AI fallbacks.
+3. Keep the existing Express/Vercel build command that bundles `vercel-app.ts` to `dist/vercel-entry.js`.
+4. Add environment variables from `.env.example`. At minimum: `DATABASE_URL` or the Marketplace `POSTGRES_URL`. Add an LLM key before enabling scan/AI fallbacks.
 5. Optional: add Vercel Blob and set `BLOB_READ_WRITE_TOKEN`.
 6. Set `APP_ORIGIN` to the production URL, for example `https://shelf-life-app.vercel.app`.
-7. After the first deploy, run migrations against the production database: `DATABASE_URL=... pnpm db:migrate`.
+7. After the database exists, run migrations: `DATABASE_URL=... pnpm db:migrate` (or `POSTGRES_URL=... pnpm db:migrate`).
 8. Confirm `GET /api/health` returns `"status":"ok"`.
 
 Hobby plans are for non-commercial use. Request bodies are capped at 4.5 MB.
@@ -98,7 +98,7 @@ Without signing secrets those jobs produce unsigned/debug artifacts. Store submi
 
 ## Owner actions still required
 
-- A hosted MySQL-compatible database URL
+- A Neon Postgres database URL from the Vercel Marketplace
 - An OpenAI or xAI API key if cabinet scanning should work in production
 - Vercel project env vars and a production deploy
 - Apple Developer Program and Google Play Console accounts

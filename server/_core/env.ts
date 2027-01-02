@@ -22,9 +22,13 @@ function usingXai(): boolean {
   return base.includes("api.x.ai") || Boolean(firstEnv("XAI_API_KEY") && !firstEnv("OPENAI_API_KEY", "LLM_API_KEY"));
 }
 
+export function resolveDatabaseUrl(): string {
+  return firstEnv("DATABASE_URL", "POSTGRES_URL");
+}
+
 export const ENV = {
   get databaseUrl() {
-    return process.env.DATABASE_URL ?? "";
+    return resolveDatabaseUrl();
   },
   get isProduction() {
     return process.env.NODE_ENV === "production";

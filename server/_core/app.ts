@@ -6,6 +6,7 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { corsMiddleware } from "./cors";
 import { serveStatic } from "./vite";
+import { resolveDatabaseUrl } from "./env";
 
 export function jsonBodyLimit(): string {
   // Vercel Functions reject bodies over 4.5 MB. Keep a margin for headers.
@@ -22,7 +23,7 @@ export function createApp(options?: { serveClient?: boolean }): Express {
   app.get("/api/health", (_req, res) =>
     res.json({
       status: "ok",
-      databaseConfigured: Boolean(process.env.DATABASE_URL),
+      databaseConfigured: Boolean(resolveDatabaseUrl()),
       llmConfigured: Boolean(
         process.env.LLM_API_KEY || process.env.OPENAI_API_KEY || process.env.XAI_API_KEY
       ),

@@ -9,23 +9,22 @@ jobs:
   test:
     runs-on: ubuntu-latest
     services:
-      mariadb:
-        image: mariadb:10.11
+      postgres:
+        image: postgres:16
         env:
-          MARIADB_DATABASE: shelflife
-          MARIADB_USER: shelflife
-          MARIADB_PASSWORD: shelflife
-          MARIADB_ROOT_PASSWORD: root
+          POSTGRES_DB: shelflife
+          POSTGRES_USER: shelflife
+          POSTGRES_PASSWORD: shelflife
         ports:
-          - 3306:3306
+          - 5432:5432
         options: >-
-          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-cmd="pg_isready -U shelflife -d shelflife"
           --health-interval=10s
           --health-timeout=5s
           --health-retries=10
     env:
       COREPACK_HOME: /tmp/corepack
-      DATABASE_URL: mysql://shelflife:shelflife@127.0.0.1:3306/shelflife
+      DATABASE_URL: postgresql://shelflife:shelflife@127.0.0.1:5432/shelflife
       DATABASE_SSL: "false"
     steps:
       - uses: actions/checkout@v4

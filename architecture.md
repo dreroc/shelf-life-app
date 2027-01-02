@@ -1,7 +1,7 @@
 # SHELF LIFE — Architecture & Design
 
 ## Product Overview
-**SHELF LIFE** is a full-stack recipe collection and culinary intelligence web app built with React 19, Tailwind CSS 4, Express, tRPC 11, Drizzle ORM (MySQL), Manus Object Storage, and Manus Built-in LLM Vision & Structured Extraction.
+**SHELF LIFE** is a full-stack recipe collection and culinary intelligence web app built with React 19, Tailwind CSS 4, Express, tRPC 11, Drizzle ORM (Postgres), object storage, and an OpenAI-compatible LLM.
 
 ## Visual & Brand Design System
 
@@ -38,13 +38,13 @@
 
 ## Application Architecture
 
-### Database Schema (`drizzle/schema.ts` — MySQL)
+### Database Schema (`drizzle/schema.ts` — Postgres)
 1. `collections` — Named recipe shelves (`id`, `userId`, `name`, `slug`, `description`, `accentColor`, `sortOrder`, `createdAt`).
 2. `recipes` — Structured recipes (`id`, `userId`, `title`, `subtitle`, `description`, `imageUrl`, `sourceType` enum `['manual','web_search','url_import','cabinet_scan']`, `sourceUrl`, `sourceName`, `prepMinutes`, `cookMinutes`, `servings`, `difficulty`, `cuisine`, `tagsJson`, `ingredientsJson`, `stepsJson`, `notes`, `isFavorite`, `createdAt`, `updatedAt`).
 3. `recipeCollections` — Many-to-many join (`recipeId`, `collectionId`).
 4. `cabinetScans` — History of camera/photo shelf scans (`id`, `userId`, `imageUrl`, `detectedIngredientsJson`, `suggestedRecipesJson`, `createdAt`).
 
-Note: Works out-of-the-box for both signed-in users (scoped by `userId`) and immediate guest/first-visit exploration (owner/public workspace recipes seeded once idempotently via a `seed_version` marker or first-run check so the archive is immediately alive with curated editorial recipes, while all mutations persist cleanly to MySQL).
+Note: Each device ID gets its own starter shelves and recipes, seeded idempotently per user. Mutations persist to Postgres.
 
 ### Backend API (`server/routers.ts` — tRPC)
 - `collections`: `list`, `create`, `rename`, `delete`
